@@ -1,0 +1,10 @@
+beautifulsoup4==4.15.0
+httpx==0.29.0
+markdownify==1.2.4
+mcp==1.30.0
+playwright==1.65.2
+pypdfium2==5.15.2
+Pillow==13.0.0
+PyJWT[crypto]==2.15.1
+python-dotenv==1.2.4
+tzdata==2026.6
