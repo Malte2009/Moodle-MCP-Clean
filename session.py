@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import re
+from time import monotonic
 from pathlib import Path
 from types import SimpleNamespace
 from html import escape
@@ -14,6 +15,10 @@ class MoodleError(RuntimeError):
     def __init__(self, code: str, message: str):
         self.code = code
         super().__init__(f"{code}: {message}")
+
+
+class InterruptedLogin(MoodleError):
+    """The browser stopped before Moodle confirmed or rejected the login."""
 
 
 class Session:
@@ -46,6 +51,7 @@ class Session:
         self._login_in_progress = False
         self._oidc_callback_fields = None
         self._login_failure = None
+        self._login_retry_at = None
         self._manual = False
         self._redirect_hops = 0
         self._blocked_navigation = asyncio.Event()
@@ -314,7 +320,7 @@ class Session:
         try:
             done, _ = await asyncio.wait({ready, blocked}, return_when=asyncio.FIRST_COMPLETED)
             if blocked in done:
-                raise MoodleError("moodle_login_required", "The sign-in flow needs interactive recovery. Run `python session.py login`.")
+                raise InterruptedLogin("moodle_login_required", "Sign-in navigation was interrupted. Manual recovery may be required.")
             await ready
         finally:
             ready.cancel()
@@ -476,6 +482,10 @@ class Session:
         return [cookie for cookie in cookies if cookie["domain"].lstrip(".") == hostname]
 
     async def _read_with_renewal(self, operation):
+        # Reads hold the session lock. Allow one later request to retry a
+        # blocked navigation without repeatedly submitting credentials.
+        if self._login_retry_at is not None and monotonic() < self._login_retry_at:
+            raise MoodleError("moodle_login_interrupted", "Try reading Moodle again in five minutes.")
         if self._login_failure:
             raise self._login_failure
         try:
@@ -485,7 +495,11 @@ class Session:
                 raise
         try:
             await self._login()
+            self._login_retry_at = None
         except MoodleError as error:
+            if isinstance(error, InterruptedLogin) and self._login_retry_at is None:
+                self._login_retry_at = monotonic() + 300
+                raise MoodleError("moodle_login_interrupted", "Try reading Moodle again in five minutes.") from error
             if error.code == "moodle_login_required":
                 self._login_failure = error
             raise

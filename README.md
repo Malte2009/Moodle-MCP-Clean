@@ -28,7 +28,7 @@ Edit the private `.env` as the service account. Enter your school's Moodle origi
 
 The first course or file request opens a Moodle session. For a standard Moodle password form, leave `MOODLE_SSO_ISSUER` unset. If your school uses an external sign-in issuer, configure it only after verifying the destination on your school's real Moodle login page.
 
-The service reuses its saved session across requests and restarts. When access expires, it attempts one automatic sign-in with the configured credentials and retries the read. A rejected password or interactive challenge returns `moodle_login_required` and suspends further automatic attempts for that process. After correcting credentials, restart the service.
+The service reuses its saved session across requests and restarts. When access expires, it attempts one automatic sign-in with the configured credentials and retries the read. If sign-in navigation is interrupted, the service returns `moodle_login_interrupted`. The first read after five minutes can retry once. A second interruption suspends automatic login until restart. A rejected password or interactive challenge returns `moodle_login_required` and suspends further automatic attempts for that process. After correcting credentials, restart the service.
 
 For MFA or another interactive step, stop the service and run the following from its working directory as its service account, with the same environment and state directory, in a private graphical session on the host:
 

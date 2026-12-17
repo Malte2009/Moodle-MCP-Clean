@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 
-from session import MoodleError, Session
+from session import InterruptedLogin, MoodleError, Session
 
 
 class SessionValidationTests(unittest.TestCase):
@@ -162,6 +162,31 @@ class SessionRenewalTests(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.gather(*(session.html("/course/view.php?id=1") for _ in range(4)))
         self.assertEqual(results, ["<main>Course material</main>"] * 4)
         self.assertEqual(session.attempts, 1)
+
+    async def test_interrupted_login_retries_once_after_cooldown(self):
+        for recovered in (True, False):
+            session = Session()
+            expired = MoodleError("moodle_login_required", "Expired")
+            interrupted = InterruptedLogin("moodle_login_required", "Blocked")
+            read = AsyncMock(side_effect=[expired, expired, "Course"])
+            login = AsyncMock(side_effect=[interrupted, None if recovered else interrupted])
+            with patch.object(session, "_login", login), patch("session.monotonic") as clock:
+                for now in (0, 299):
+                    clock.return_value = now
+                    with self.assertRaises(MoodleError) as result:
+                        await session._read_with_renewal(read)
+                    self.assertEqual(result.exception.code, "moodle_login_interrupted")
+                self.assertEqual(login.await_count, 1)
+                clock.return_value = 300
+                if recovered:
+                    self.assertEqual(await session._read_with_renewal(read), "Course")
+                    self.assertIsNone(session._login_retry_at)
+                else:
+                    for now in (300, 900):
+                        clock.return_value = now
+                        with self.assertRaises(InterruptedLogin):
+                            await session._read_with_renewal(read)
+                self.assertEqual(login.await_count, 2)
 
     async def test_rejected_password_latches_until_service_restart(self):
         class RejectedBrowserSession(Session):
